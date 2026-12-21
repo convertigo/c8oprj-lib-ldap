@@ -33,6 +33,8 @@ The connection settings are the ones of the C8Oforms LDAP login (lib_UserManager
 | lib_LDAP.userMailAttributes, userDisplayNameAttributes, userGivenNameAttributes, userSurnameAttributes | mail, displayName..., givenName, sn | attributes used to fill the Forms profile |
 | lib_LDAP.debugUserCreationLogs | false | per-user logs |
 
+The `formsLanguage`, `formsFavorites`, `formsPublishedFirst` and `formsEditingRights` variables (defaults `fr`, empty, `true`, `true`) only apply to new profiles; see below.
+
 In the user and group filters, `{{today}}` (yyyyMMdd) or `{{today:FORMAT}}` is replaced by the current date. In a symbols file, prefer `[0-9]` to `\d` in regular expressions, since backslashes must be doubled there.
 
 Example for an OpenLDAP directory whose exit dates are stored as text:
@@ -56,11 +58,13 @@ lib_LDAP.groupMemberAttribute=uniqueMember
 4. For each batch of users, the profiles `C8Oreserved_<login>` (provider `ad`, mail, display name, owner) are written to `c8oforms_fs`, then the personal group and the `ad:<group>` memberships through `lib_FullSyncGrp.SetUserInGroupBulk`.
 5. When `reconcileAbsentUsers=true`, the reconciliation runs (see below).
 
-The response holds a `summary` and a `syncSummaryJSONSTR` with the counters: directory entries, read completeness, filtered, expired and unparseable dates, written documents and errors, preloaded groups, membership errors.
+The synchronization never overwrites the choices stored on an existing profile. The ids of each batch are read first, in one request: a new profile also gets the home page (`published_First`), the language, the favorites and the editing right from the `forms*` variables; an existing one only gets the directory fields (mail, display name, provider, visibility, owner), and its home page, language, favorites and editing right stay as the user or an administrator set them, even when absent. When that read fails, the batch is written with the directory fields only and the error is reported in `formsProfileLookupErrors`.
+
+The response holds a `summary` and a `syncSummaryJSONSTR` with the counters: directory entries, read completeness, filtered, expired and unparseable dates, written documents and errors, new and existing profiles (`formsNewProfilesCount`, `formsExistingProfilesCount`, also counted with `dryRun=true`), preloaded groups, membership errors.
 
 ## Reconciliation
 
-Disabled by default. When enabled, every profile of the configured provider that is not selected by the directory read is hidden (`c8o_view_type_users=false`, `ldap_sync_disabled=true`) and its group memberships are removed; the profile document is kept. A profile selected again is reactivated and its directory groups are recreated, manual Forms groups are not.
+Disabled by default. When enabled, every profile of the configured provider that is not selected by the directory read is hidden (`c8o_view_type_users=false`, `ldap_sync_disabled=true`) and its group memberships are removed; the profile document is kept. A profile selected again is reactivated and its directory groups are recreated, manual Forms groups are not; its stored choices are kept.
 
 It is refused, without any change, when the directory read is incomplete or empty, when `countLimit` is set, or when users have no login. Profiles whose id only differs by case from a directory user, or whose identity is inconsistent, are left untouched and reported. Run it with `dryRun=true` first and check the `disabled` list.
 
@@ -600,7 +604,7 @@ Prefix added to LDAP directory group names before SetUserInGroupBulk. Same behav
 <img src="https://github.com/convertigo/convertigo/blob/develop/engine/src/com/twinsoft/convertigo/beans/variables/images/variable_color_16x16.png?raw=true "  alt="RequestableVariable" >&nbsp;formsEditingRights
 </td>
 <td>
-editing_rights value written in synchronized Forms user documents
+editing_rights written in new Forms user documents only; the editing right stored on an existing profile is kept
 </td>
 </tr>
 <tr>
@@ -608,7 +612,7 @@ editing_rights value written in synchronized Forms user documents
 <img src="https://github.com/convertigo/convertigo/blob/develop/engine/src/com/twinsoft/convertigo/beans/variables/images/variable_color_16x16.png?raw=true "  alt="RequestableVariable" >&nbsp;formsFavorites
 </td>
 <td>
-Favorites value written in synchronized Forms user documents
+Favorites written in new Forms user documents only; the favorites stored on an existing profile are kept
 </td>
 </tr>
 <tr>
@@ -624,7 +628,7 @@ Prefix used to build the reserved Forms group identifier for each synchronized u
 <img src="https://github.com/convertigo/convertigo/blob/develop/engine/src/com/twinsoft/convertigo/beans/variables/images/variable_color_16x16.png?raw=true "  alt="RequestableVariable" >&nbsp;formsLanguage
 </td>
 <td>
-Language value written in synchronized Forms user documents
+Language written in new Forms user documents only; the language stored on an existing profile is kept
 </td>
 </tr>
 <tr>
@@ -640,7 +644,7 @@ Provider value written in synchronized Forms user documents
 <img src="https://github.com/convertigo/convertigo/blob/develop/engine/src/com/twinsoft/convertigo/beans/variables/images/variable_color_16x16.png?raw=true "  alt="RequestableVariable" >&nbsp;formsPublishedFirst
 </td>
 <td>
-published_First value written in synchronized Forms user documents
+published_First (home page opens on Published) written in new Forms user documents only; the choice stored on an existing profile is kept
 </td>
 </tr>
 <tr>

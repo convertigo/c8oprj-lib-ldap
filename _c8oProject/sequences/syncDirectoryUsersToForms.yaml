@@ -897,7 +897,32 @@ responseTimeout: 3600
     var protectedGroupsSkipped = [];
     var groupMappingWriteErrorsCount = 0;
     var groupMappingWriteErrors = [];
-    var formsWriteErrors = [];'
+    var formsWriteErrors = [];
+    // Profile fields the user or an administrator changes in C8Oforms: the sync sets them on new profiles only.
+    var formsUserChoiceFields = ["published_First", "language", "favorites", "editing_rights"];
+    var formsNewProfilesCount = 0;
+    var formsExistingProfilesCount = 0;
+    var formsProfileLookupErrors = [];
+    // Returns { "id:<_id>": true } for the ids that already have a live document in c8oforms_fs, in one request.
+    var findExistingFormsProfileIds = function(ids) {
+        var existing = {};
+        if (ids.length === 0) {
+            return existing;
+        }
+        var fullSyncClient = com.twinsoft.convertigo.engine.Engine.theApp.couchDbManager.getFullSyncClient();
+        var response = JSON.parse("" + fullSyncClient.postAllDocs("c8oforms_fs", new java.util.HashMap(), new org.codehaus.jettison.json.JSONArray(JSON.stringify(ids))));
+        if (response.error || !Array.isArray(response.rows) || response.rows.length !== ids.length) {
+            throw new Error("Cannot read Forms user profiles" + (response.error ? ": " + response.error + (response.reason ? " - " + response.reason : "") : ""));
+        }
+        for (var r = 0; r < response.rows.length; r++) {
+            var row = response.rows[r];
+            // Missing ids come back as { key, error: "not_found" }, deleted ones with value.deleted=true: both are new profiles.
+            if (row && row.id && !row.error && !(row.value && row.value.deleted === true)) {
+                existing["id:" + row.id] = true;
+            }
+        }
+        return existing;
+    };'
 ↓Normalize_Dry_Run [steps.SimpleStep-1781254251697]: 
   expression: |
     'var normalizeDryRunValue = function(value) {
@@ -1204,6 +1229,49 @@ responseTimeout: 3600
       for (var aclIndex = 0; aclIndex < formsDocumentsForWrite.length; aclIndex++) {
           if (formsDocumentsForWrite[aclIndex] && aclIndex < formsDocumentAcls.length && normalizeOptionalText(formsDocumentAcls[aclIndex]) !== "") {
               formsDocumentsForWrite[aclIndex]["~c8oAcl"] = "" + formsDocumentAcls[aclIndex];
+          }
+      }
+      // Keep the choices stored on existing profiles (home tab, language, favorites, editing right):
+      // the merge keeps the stored value of every field left out of the written document.
+      // No merge rule keeps a stored value, so the existing ids of the page are read first.
+      if (formsDocumentsForWrite.length > 0) {
+          var newProfilesBefore = formsNewProfilesCount;
+          var existingProfilesBefore = formsExistingProfilesCount;
+          var existingProfileIds = null;
+          try {
+              var pageProfileIds = [];
+              for (var idIndex = 0; idIndex < formsDocumentsForWrite.length; idIndex++) {
+                  if (formsDocumentsForWrite[idIndex] && formsDocumentsForWrite[idIndex]._id) {
+                      pageProfileIds.push("" + formsDocumentsForWrite[idIndex]._id);
+                  }
+              }
+              existingProfileIds = findExistingFormsProfileIds(pageProfileIds);
+          }
+          catch (e) {
+              existingProfileIds = null;
+              if (formsProfileLookupErrors.length < 5) {
+                  formsProfileLookupErrors.push("page " + (totalProcessedPages + 1) + ": " + e);
+              }
+              logUserSyncStatus("warn", "page " + (totalProcessedPages + 1) + " could not read the existing Forms profiles (" + e + "); writing directory fields only, user choices are left as stored");
+          }
+          for (var choiceIndex = 0; choiceIndex < formsDocumentsForWrite.length; choiceIndex++) {
+              var profileDocument = formsDocumentsForWrite[choiceIndex];
+              if (!profileDocument) {
+                  continue;
+              }
+              if (existingProfileIds !== null && existingProfileIds["id:" + profileDocument._id] !== true) {
+                  formsNewProfilesCount++;
+                  continue;
+              }
+              for (var fieldIndex = 0; fieldIndex < formsUserChoiceFields.length; fieldIndex++) {
+                  delete profileDocument[formsUserChoiceFields[fieldIndex]];
+              }
+              if (existingProfileIds !== null) {
+                  formsExistingProfilesCount++;
+              }
+          }
+          if (existingProfileIds !== null) {
+              logUserSyncStatus("info", "page " + (totalProcessedPages + 1) + " Forms profiles: new=" + (formsNewProfilesCount - newProfilesBefore) + ", existing=" + (formsExistingProfilesCount - existingProfilesBefore) + " (user choices kept)");
           }
       }
       formsDocumentsJSON = JSON.stringify(formsDocumentsForWrite);
@@ -1659,6 +1727,7 @@ responseTimeout: 3600
               return succeeded;
           };
           if (reconciliationReport.dryRun !== true) {
+              // Visibility fields only: the merge keeps the user choices stored on the profile.
               var reactivatedProfiles = [];
               for (var i = 0; i < toReactivate.length; i++) {
                   reactivatedProfiles.push({ _id: toReactivate[i]._id, c8o_view_type_users: true, ldap_sync_disabled: false, ldap_sync_disabled_at: null });
@@ -1774,6 +1843,9 @@ responseTimeout: 3600
         formsWriteOkDocumentsCount: formsWriteOkDocumentsCount,
         formsWriteErrorDocumentsCount: formsWriteErrorDocumentsCount,
         formsWriteErrors: formsWriteErrors,
+        formsNewProfilesCount: formsNewProfilesCount,
+        formsExistingProfilesCount: formsExistingProfilesCount,
+        formsProfileLookupErrors: formsProfileLookupErrors,
         shouldSyncReservedGroups: shouldSyncReservedGroupsAny,
         shouldClearCache: shouldClearCache,
         reconciliation: reconciliationReport
@@ -1832,6 +1904,12 @@ responseTimeout: 3600
   ↓formsWriteErrorDocumentsCount [steps.ElementStep-1780568091529]: 
     expression: syncSummary.formsWriteErrorDocumentsCount
     nodeName: formsWriteErrorDocumentsCount
+  ↓formsNewProfilesCount [steps.ElementStep-1792221000001]: 
+    expression: syncSummary.formsNewProfilesCount
+    nodeName: formsNewProfilesCount
+  ↓formsExistingProfilesCount [steps.ElementStep-1792221000002]: 
+    expression: syncSummary.formsExistingProfilesCount
+    nodeName: formsExistingProfilesCount
   ↓shouldSyncReservedGroups [steps.ElementStep-1774272301062]: 
     expression: syncSummary.shouldSyncReservedGroups
     nodeName: shouldSyncReservedGroups
@@ -1960,15 +2038,15 @@ responseTimeout: 3600
   comment: Provider value written in synchronized Forms user documents
   value: ad
 ↓formsLanguage [variables.RequestableVariable-1774272301124]: 
-  comment: Language value written in synchronized Forms user documents
+  comment: Language written in new Forms user documents only; the language stored on an existing profile is kept
   value: fr
 ↓formsFavorites [variables.RequestableVariable-1774272301126]: 
-  comment: Favorites value written in synchronized Forms user documents
+  comment: Favorites written in new Forms user documents only; the favorites stored on an existing profile are kept
 ↓formsPublishedFirst [variables.RequestableVariable-1774272301128]: 
-  comment: published_First value written in synchronized Forms user documents
+  comment: published_First (home page opens on Published) written in new Forms user documents only; the choice stored on an existing profile is kept
   value: true
 ↓formsEditingRights [variables.RequestableVariable-1774272301130]: 
-  comment: editing_rights value written in synchronized Forms user documents
+  comment: editing_rights written in new Forms user documents only; the editing right stored on an existing profile is kept
   value: true
 ↓clearCacheAfterSync [variables.RequestableVariable-1774272301132]: 
   comment: Set to true to clear Convertigo cache entries after the Forms synchronization
